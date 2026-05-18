@@ -4,16 +4,21 @@ import { MessageBubble } from "./MessageBubble";
 import { ChoicePills } from "./ChoicePills";
 import { ProductCarousel } from "./ProductCarousel";
 import { OrderCard } from "./OrderCard";
+import { ContactCard } from "./ContactCard";
 import { TypingIndicator } from "./TypingIndicator";
 import { InputBar } from "./InputBar";
 import { INITIAL_MESSAGES, buildReply, type Message } from "./conversation";
 import type { Product } from "@/lib/products";
 import {
   fetchSalesProducts,
+  getAgentReviewContact,
+  getFilterDecision,
   getFollowupOptions,
+  getFollowupQuestion,
   getOrderCard,
   getOrCreateChatId,
   getReplyText,
+  hasOrderCardData,
   sendToBot,
 } from "./api";
 
@@ -55,9 +60,12 @@ export function Conversation() {
         messages: previousMessages,
       });
 
+      const followupQuestion = getFollowupQuestion(apiReply);
       const followupOptions = getFollowupOptions(apiReply);
       const replyText = getReplyText(apiReply);
       const orderCard = getOrderCard(apiReply);
+      const contactCard = getAgentReviewContact(apiReply);
+      const filterDecision = getFilterDecision(apiReply);
       let products: Product[] = [];
 
       try {
@@ -66,15 +74,27 @@ export function Conversation() {
         console.warn("Product search failed:", productError);
       }
 
+      const hasReply = replyText !== null && replyText.trim() !== "";
+      const hasCardsOrActions =
+        hasOrderCardData(orderCard) ||
+        products.length > 0 ||
+        followupOptions.length > 0 ||
+        Boolean(contactCard);
+
+      if (!hasReply && !hasCardsOrActions) return;
+
       setMessages((m) => [
         ...m,
         {
           id: newId(),
           role: "assistant",
-          text: replyText || "I have this ready — please choose an option below.",
+          text: hasReply ? replyText : null,
           pills: followupOptions,
-          orderCard,
+          followupQuestion: followupQuestion || undefined,
+          orderCard: hasOrderCardData(orderCard) ? orderCard : undefined,
+          contactCard: contactCard || undefined,
           products,
+          filterDecision,
         },
       ]);
     } catch (error) {
@@ -117,9 +137,16 @@ export function Conversation() {
 
               {m.role === "assistant" && m.pills && m.pills.length > 0 && (
                 <div className={m.products && m.products.length > 0 ? "mt-4" : ""}>
+                  {m.followupQuestion?.question && !m.text && (
+                    <p className="mb-2 text-sm font-medium text-foreground/80">
+                      {m.followupQuestion.question}
+                    </p>
+                  )}
                   <ChoicePills options={m.pills} onPick={sendMessage} />
                 </div>
               )}
+
+              {m.contactCard && <ContactCard contact={m.contactCard} />}
             </div>
           ))}
           {thinking && <TypingIndicator />}

@@ -93,31 +93,64 @@ const DUMMY_ACTIVE_ORDER = {
   ],
 };
 
-type FilterToApply = {
+export type FilterToApply = {
   filter_name?: string;
   facet_name?: string;
   values?: string[];
 };
 
+export type FilterDecision = {
+  search_ready?: boolean;
+  primary_intent?: string;
+  confidence?: "high" | "medium" | "low" | string;
+  search_term?: string;
+  filters_to_apply?: FilterToApply[];
+  filters_to_hold_for_later?: FilterToApply[];
+  sort_hint?: string;
+  result_strategy?: string;
+  needs_followup?: boolean;
+  followup_reason?: string;
+};
+
+export type FollowupQuestion = {
+  ask?: boolean;
+  question?: string;
+  options?: string[];
+};
+
+export type AgentReviewContact = {
+  whatsapp?: string;
+  india_call?: string;
+  international_call?: string;
+  email?: string;
+};
+
+export type FreshserviceMeta = {
+  ticket_required?: boolean;
+  ticket_id?: string;
+  reason?: string;
+  msg?: string;
+};
+
 export type BotApiResponse = {
   chat_id?: string;
-  reply?: string;
-  customer_reply?: string | null;
-  filter_decision?: {
-    filters_to_apply?: FilterToApply[];
-  };
-  followup_question?: {
-    ask?: boolean;
-    question?: string;
-    options?: string[];
-  };
-  decision?: {
-    card?: OrderCardData;
-  };
+  reply?: string | null;
+  bot_type?: "sales" | "support" | "mixed" | "greeting" | "standard_response" | string;
+  decision_status?: string;
+  agent_review_required?: boolean;
+  followup_question?: FollowupQuestion;
   metadata?: {
+    intent?: string;
+    sub_bucket?: string;
+    confidence?: number | string | null;
+    validated?: boolean;
+    filter_decision?: FilterDecision | null;
+    filters_to_apply?: FilterToApply[];
+    search_term?: string;
     order_card?: OrderCardData;
-    follow_up_asked?: boolean;
-    extracted_filters?: unknown[];
+    freshservice?: FreshserviceMeta;
+    agent_review_contact?: AgentReviewContact | null;
+    team?: string;
   };
 };
 
@@ -155,26 +188,70 @@ export function getOrCreateChatId() {
 
 export function buildChatThread(messages: Message[]) {
   return messages
-    .filter((m) => m.text)
+    .filter((m) => m.text || m.followupQuestion?.question || m.pills?.length)
     .map((m) => ({
       from: m.role === "user" ? "customer" : "agent",
       message: m.text || "",
       datetime: new Date().toISOString(),
+      ...(m.role === "assistant" && m.followupQuestion
+        ? { followup_question: m.followupQuestion }
+        : {}),
+      ...(m.role === "assistant" && m.filterDecision
+        ? { filter_decision: m.filterDecision }
+        : {}),
     }));
 }
 
 export function getReplyText(response: BotApiResponse) {
-  return response.reply || response.customer_reply || "";
+  return response.reply ?? null;
+}
+
+export function getFilterDecision(response: BotApiResponse): FilterDecision | null {
+  return response.metadata?.filter_decision || null;
+}
+
+export function getFiltersToApply(response: BotApiResponse): FilterToApply[] {
+  return (
+    response.metadata?.filters_to_apply ||
+    response.metadata?.filter_decision?.filters_to_apply ||
+    []
+  );
+}
+
+export function getSearchTerm(response: BotApiResponse) {
+  return (
+    response.metadata?.search_term ||
+    response.metadata?.filter_decision?.search_term ||
+    ""
+  ).trim();
 }
 
 export function getOrderCard(response: BotApiResponse) {
-  return response.metadata?.order_card || response.decision?.card;
+  return response.metadata?.order_card;
+}
+
+export function hasOrderCardData(card?: OrderCardData | null) {
+  return Boolean(
+    card?.product_name ||
+      card?.designer_name ||
+      card?.order_no ||
+      card?.sub_id ||
+      card?.image_url ||
+      card?.tracking_link,
+  );
+}
+
+export function getFollowupQuestion(response: BotApiResponse): FollowupQuestion | null {
+  return response.followup_question?.ask === true ? response.followup_question : null;
 }
 
 export function getFollowupOptions(response: BotApiResponse) {
-  return response.followup_question?.ask
-    ? response.followup_question.options || []
-    : [];
+  return getFollowupQuestion(response)?.options || [];
+}
+
+export function getAgentReviewContact(response: BotApiResponse) {
+  if (response.agent_review_required !== true) return null;
+  return response.metadata?.agent_review_contact || null;
 }
 
 function firstValue(value?: string | string[]) {
@@ -285,20 +362,30 @@ function buildUnbxdFilter(filter: FilterToApply) {
   return `${facet}:"${value}"`;
 }
 
-
-
 function isSalesResponse(response: BotApiResponse) {
-  return Boolean(response.filter_decision?.filters_to_apply);
+  const filterDecision = getFilterDecision(response);
+  return Boolean(
+    response.bot_type === "sales" ||
+      response.metadata?.intent === "sales" ||
+      filterDecision?.search_ready === true ||
+      getFiltersToApply(response).length > 0 ||
+      getSearchTerm(response),
+  );
 }
 
 export async function fetchSalesProducts(response: BotApiResponse) {
   if (!isSalesResponse(response)) return [];
 
+  const filters = getFiltersToApply(response);
+  const searchTerm = getSearchTerm(response);
+
+  if (!filters.length && !searchTerm) return [];
+
   const url = new URL(
     `https://search.unbxd.io/${UNBXD_API_KEY}/${UNBXD_SITE_KEY}/search`,
   );
 
-  url.searchParams.set("q", "*");
+  url.searchParams.set("q", searchTerm || "*");
   url.searchParams.set("rows", String(UNBXD_ROWS));
   url.searchParams.set("page", "1");
   url.searchParams.set("facet.multiselect", "true");
@@ -311,8 +398,8 @@ export async function fetchSalesProducts(response: BotApiResponse) {
   url.searchParams.append("stats", "discount");
   url.searchParams.set("boost", "pow(blendedPopularityWebIn,2)");
 
-  response.filter_decision?.filters_to_apply
-    ?.map(buildUnbxdFilter)
+  filters
+    .map(buildUnbxdFilter)
     .filter(Boolean)
     .forEach((filter) => url.searchParams.append("filter", filter));
 

@@ -11,7 +11,9 @@ export function OrderCard({ card }: Props) {
     !hasValue(card.image_url) &&
     !hasValue(card.product_name) &&
     !hasValue(card.designer_name) &&
-    !hasValue(card.order_no)
+    !hasValue(card.order_no) &&
+    !hasValue(card.sub_id) &&
+    !hasValue(card.tracking_link)
   ) {
     return null;
   }
@@ -53,6 +55,16 @@ export function OrderCard({ card }: Props) {
             <p className="mt-1 line-clamp-2 text-sm font-medium leading-snug text-foreground">
               {card.product_name}
             </p>
+          )}
+          {hasValue(card.tracking_link) && (
+            <a
+              href={card.tracking_link}
+              target="_blank"
+              rel="noreferrer"
+              className="mt-3 inline-flex rounded-full border border-border px-3 py-1.5 text-xs font-medium text-foreground/80 hover:border-champagne hover:bg-champagne/10"
+            >
+              Track order
+            </a>
           )}
         </div>
       </div>

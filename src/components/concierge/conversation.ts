@@ -6,15 +6,31 @@ export type OrderCardData = {
   designer_name?: string;
   order_no?: string;
   sub_id?: string;
+  tracking_link?: string;
 };
 
 export type Message = {
   id: string;
   role: "user" | "assistant";
-  text?: string;
+  text?: string | null;
   products?: Product[];
   pills?: string[];
+  followupQuestion?: {
+    ask?: boolean;
+    question?: string;
+    options?: string[];
+  };
   orderCard?: OrderCardData;
+  contactCard?: {
+    whatsapp?: string;
+    india_call?: string;
+    international_call?: string;
+    email?: string;
+  };
+  filterDecision?: {
+    search_term?: string;
+    filters_to_apply?: unknown[];
+  } | null;
 };
 
 export const INITIAL_MESSAGES: Message[] = [
